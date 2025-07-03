@@ -32,6 +32,7 @@ find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
 find_package(pybind11 REQUIRED)
 find_package(yaml-cpp REQUIRED)
 find_package(Eigen3 REQUIRED)
+find_package(Boost REQUIRED)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
@@ -45,7 +46,7 @@ if(BUILD_TESTING)
 endif()
 
 add_executable(${PROJECT_NAME}_node src/main.cpp src/Predictor.cpp)
-ament_target_dependencies(${PROJECT_NAME}_node rclcpp std_msgs geometry_msgs tf2 tf2_ros tf2_geometry_msgs hiros_skeleton_msgs rt_hmp_interfaces Python3 yaml-cpp Eigen3)
+ament_target_dependencies(${PROJECT_NAME}_node rclcpp std_msgs geometry_msgs tf2 tf2_ros tf2_geometry_msgs hiros_skeleton_msgs rt_hmp_interfaces Python3 yaml-cpp Eigen3 Boost)
 
 set_target_properties(${PROJECT_NAME}_node
   PROPERTIES OUTPUT_NAME
@@ -60,6 +61,7 @@ target_include_directories(${PROJECT_NAME}_node
   ${Python3_INCLUDE_DIRS}
   ${YAML_CPP_INCLUDE_DIRS}
   ${EIGEN3_INCLUDE_DIRS}
+  ${Boost_INCLUDE_DIRS}
 )
 
 target_link_libraries(${PROJECT_NAME}_node 

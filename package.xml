@@ -36,6 +36,7 @@
   <depend>pybind11</depend>
   <depend>yaml-cpp</depend>
   <depend>eigen</depend>
+  <depend>libboost-dev</depend>
 
   <export>
     <build_type>ament_cmake</build_type>
