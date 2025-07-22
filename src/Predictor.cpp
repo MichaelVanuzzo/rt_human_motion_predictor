@@ -159,11 +159,26 @@ void rt_hmp::Predictor::initialize()
   apply_root_trans_ = get_parameter("apply_root_trans").as_bool();
   apply_root_rotation_ = get_parameter("apply_root_rotation").as_bool();
   indices_to_publish_ = get_parameter("indices_to_publish").as_integer_array();
+
+  // If indices_to_publish_ is empty, publish all frames (including the current pose if enabled).
+  // If indices_to_publish_ is provided and publish_current_pose_ is true, shift all indices by 1
+  // to account for the current pose being prepended to the output sequence.
   if (indices_to_publish_.empty())
   {
-    for (int i = 0; i < output_frames_; ++i)
+    int total_frames = output_frames_ + (publish_current_pose_ ? 1 : 0);
+    for (int i = 0; i < total_frames; ++i)
     {
       indices_to_publish_.push_back(i);
+    }
+  }
+  else
+  {
+    if (publish_current_pose_)
+    {
+      for (auto& index : indices_to_publish_)
+      {
+        ++index;
+      }
     }
   }
 
@@ -213,7 +228,8 @@ void rt_hmp::Predictor::human_pose_msg_callback(const rt_hmp_interfaces::msg::Hu
   if (abs(msg_times_ns_.back() - last_timestamp_ns) < min_frame_period_ns_)
   {
     RCLCPP_WARN(get_logger(),
-                "Received 2 messages with a time difference that is too small: %.1f ns <%.1f ns. The input frame rate "
+                "Received 2 messages with a time difference that is too small: %.1f ns <%.1f ns. The input frame "
+                "rate "
                 "may be higher than the one indicated in the node configuration.",
                 static_cast<double>(msg_times_ns_.back() - last_timestamp_ns), min_frame_period_ns_);
   }
@@ -358,10 +374,11 @@ void rt_hmp::Predictor::assign_input_rots_trans_from_buffer(
   // Check if the time window of the arrived frames is wide enough
   if ((msg_times_ns_.back() - msg_times_ns_.front()) < input_timespan_ns_)
   {
-    RCLCPP_DEBUG(get_logger(),
-                 "Skipping this processor callback because there's not enough time between the first and last message: "
-                 "%.2fms < %.2fms",
-                 (msg_times_ns_.back() - msg_times_ns_.front()) / 1e6, input_timespan_ns_ / 1e6);
+    RCLCPP_INFO(get_logger(),
+                "Skipping this processor callback because there's not enough time between the first and last "
+                "message: "
+                "%.2fms < %.2fms",
+                (msg_times_ns_.back() - msg_times_ns_.front()) / 1e6, input_timespan_ns_ / 1e6);
     input_rots.clear();
     input_trans.clear();
     return;
@@ -465,8 +482,22 @@ void rt_hmp::Predictor::publish_prediction(
   int add_current_frame_flag = last_rot.isZero() ? 0 : 1;
 
   // Get keypoint positions using forward kinematics if needed
+  std::vector<Eigen::MatrixX3d> rotations;
   std::vector<Eigen::MatrixX3d> keypoints;
+  rotations.resize(rots.size() + add_current_frame_flag);
   keypoints.resize(rots.size() + add_current_frame_flag);
+
+  // TODO: fix case of rots not provided -> skip_forward_kinematic_
+  if (add_current_frame_flag == 1)
+  {
+    rotations[0] = last_rot;
+    std::copy(rots.begin(), rots.end(), rotations.begin() + 1);
+  }
+  else
+  {
+    std::copy(rots.begin(), rots.end(), rotations.begin());
+  }
+
   if (skip_forward_kinematic_)
   {
     // If last_rot is provided, add it as the first keypoint
@@ -585,13 +616,13 @@ void rt_hmp::Predictor::publish_prediction(
         rclcpp::Time(timestamp_ns + (idx + 1 - add_current_frame_flag) * input_frame_period_ns_);
 
     // Create and add Skeleton message
-    assign_skeleton(skeleton_group.skeletons[idx], keypoints[idx], rots[idx], prediction_timestamp,
+    assign_skeleton(skeleton_group.skeletons[idx], keypoints[idx], rotations[idx], prediction_timestamp,
                     starting_predicted_skeletons_id_ + idx + 1 - add_current_frame_flag);
 
     // Add HumanPose message to sequence if publisher exists
     if (predicted_human_pose_sequence_publisher_ != nullptr)
     {
-      assign_human_pose(human_pose_seq.poses[idx], rots[idx], trans[idx], prediction_timestamp);
+      assign_human_pose(human_pose_seq.poses[idx], rotations[idx], trans[idx], prediction_timestamp);
     }
   }
 

@@ -56,7 +56,7 @@ def generate_launch_description():
                 "hmp_model_config_file_path": config_file_path,
                 "apply_root_trans": True,
                 "apply_root_rotation": True,
-                # "indices_to_publish": [], # Uncomment if you want to specify indices to publish
+                # "indices_to_publish": [], # Uncomment if you want to specify indices to publish (0 is the first preredicted frame)
             }
         ],
     )
