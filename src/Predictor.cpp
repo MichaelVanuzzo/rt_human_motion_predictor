@@ -138,11 +138,8 @@ void rt_hmp::Predictor::initialize()
 
   // Forward kinematic initialization
   skip_forward_kinematic_ = processor.attr("forward_kinematic_in_process")().cast<bool>();
-  if (!skip_forward_kinematic_)
-  {
     fk_ = hmp_utils_module.attr("ForwardKinematics")(body_constants.attr("OFFSETS"), body_constants.attr("PARENTS"));
     fk_.attr("set_body_model_type")(body_constants.attr("BODY_MODEL_TYPE"));
-  }
 
   // Set resampling-related parameters
   int max_framerate = get_parameter("max_input_framerate").as_int();
@@ -247,6 +244,8 @@ void rt_hmp::Predictor::hmp_processing_callback()
   // Check if there are enough new frames to process
   if (new_frames_ < input_frames_)
   {
+    RCLCPP_WARN(get_logger(), "Not enough new frames to process: %d < %d. Waiting for more frames.", new_frames_,
+                input_frames_);
     return;
   }
   new_frames_ = input_frames_ - 1;
@@ -259,6 +258,7 @@ void rt_hmp::Predictor::hmp_processing_callback()
 
   if (input_rots.empty() || input_trans.empty())
   {
+    RCLCPP_ERROR(get_logger(), "Input rotations or translations are empty after resampling.");
     return;
   }
 
