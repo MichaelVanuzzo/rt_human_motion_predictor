@@ -138,8 +138,8 @@ void rt_hmp::Predictor::initialize()
 
   // Forward kinematic initialization
   skip_forward_kinematic_ = processor.attr("forward_kinematic_in_process")().cast<bool>();
-    fk_ = hmp_utils_module.attr("ForwardKinematics")(body_constants.attr("OFFSETS"), body_constants.attr("PARENTS"));
-    fk_.attr("set_body_model_type")(body_constants.attr("BODY_MODEL_TYPE"));
+  fk_ = hmp_utils_module.attr("ForwardKinematics")(body_constants.attr("OFFSETS"), body_constants.attr("PARENTS"));
+  fk_.attr("set_body_model_type")(body_constants.attr("BODY_MODEL_TYPE"));
 
   // Set resampling-related parameters
   int max_framerate = get_parameter("max_input_framerate").as_int();
@@ -219,16 +219,17 @@ void rt_hmp::Predictor::human_pose_msg_callback(const rt_hmp_interfaces::msg::Hu
   rots_.push_back(
       Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>(msg->rots.data(), num_joints_, 3));
   trans_.push_back(Eigen::Vector3d(msg->trans.x, msg->trans.y, msg->trans.z));
-  auto last_timestamp_ns = msg_times_ns_.back();
+  auto current_timestamp_ns = msg_times_ns_.back();
   msg_times_ns_.push_back(rclcpp::Time(msg->header.stamp).nanoseconds());
 
-  if (abs(msg_times_ns_.back() - last_timestamp_ns) < min_frame_period_ns_)
+  if (abs(msg_times_ns_.back() - current_timestamp_ns) < min_frame_period_ns_)
   {
     RCLCPP_WARN(get_logger(),
+                BASH_MSG_YELLOW
                 "Received 2 messages with a time difference that is too small: %.1f ns <%.1f ns. The input frame "
                 "rate "
-                "may be higher than the one indicated in the node configuration.",
-                static_cast<double>(msg_times_ns_.back() - last_timestamp_ns), min_frame_period_ns_);
+                "may be higher than the one indicated in the node configuration." BASH_MSG_RESET,
+                static_cast<double>(msg_times_ns_.back() - current_timestamp_ns), min_frame_period_ns_);
   }
 
   if (msg->header.frame_id != msg_frame_)
@@ -244,8 +245,9 @@ void rt_hmp::Predictor::hmp_processing_callback()
   // Check if there are enough new frames to process
   if (new_frames_ < input_frames_)
   {
-    RCLCPP_WARN(get_logger(), "Not enough new frames to process: %d < %d. Waiting for more frames.", new_frames_,
-                input_frames_);
+    RCLCPP_WARN(get_logger(),
+                BASH_MSG_YELLOW "Not enough new frames to process: %d < %d. Waiting for more frames." BASH_MSG_RESET,
+                new_frames_, input_frames_);
     return;
   }
   new_frames_ = input_frames_ - 1;
@@ -253,8 +255,8 @@ void rt_hmp::Predictor::hmp_processing_callback()
   // Resample the data if needed, keep the original if not
   std::vector<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>> input_rots;
   std::vector<Eigen::Vector3d> input_trans;
-  int64_t last_timestamp_ns;
-  assign_input_rots_trans_from_buffer(input_rots, input_trans, last_timestamp_ns);
+  int64_t current_timestamp_ns;
+  assign_input_rots_trans_from_buffer(input_rots, input_trans, current_timestamp_ns);
 
   if (input_rots.empty() || input_trans.empty())
   {
@@ -352,24 +354,25 @@ void rt_hmp::Predictor::hmp_processing_callback()
 
   if (hmp_processing_framerate < hmp_processing_framerate_)
   {
-    RCLCPP_WARN(get_logger(), "Processing is too slow! Achieved: %.1f fps, Required: %d fps", hmp_processing_framerate,
-                hmp_processing_framerate_);
+    RCLCPP_WARN(get_logger(),
+                BASH_MSG_YELLOW "Processing is too slow! Achieved: %.1f fps, Required: %d fps" BASH_MSG_RESET,
+                hmp_processing_framerate, hmp_processing_framerate_);
   }
 
   // Publish the prediction
   if (publish_current_pose_)
   {
-    publish_prediction(output_rots, output_trans, last_timestamp_ns, input_rots.back(), input_trans.back());
+    publish_prediction(output_rots, output_trans, current_timestamp_ns, input_rots.back(), input_trans.back());
   }
   else
   {
-    publish_prediction(output_rots, output_trans, last_timestamp_ns);
+    publish_prediction(output_rots, output_trans, current_timestamp_ns);
   }
 }
 
 void rt_hmp::Predictor::assign_input_rots_trans_from_buffer(
     std::vector<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>& input_rots,
-    std::vector<Eigen::Vector3d>& input_trans, int64_t& last_timestamp_ns)
+    std::vector<Eigen::Vector3d>& input_trans, int64_t& current_timestamp_ns)
 {
   // Check if the time window of the arrived frames is wide enough
   if ((msg_times_ns_.back() - msg_times_ns_.front()) < input_timespan_ns_)
@@ -469,118 +472,59 @@ void rt_hmp::Predictor::assign_input_rots_trans_from_buffer(
     input_trans.erase(input_trans.begin(), input_trans.begin() + (input_trans.size() - input_frames_));
   }
 
-  // Assign the last timestamp from the sorted timestamps
-  last_timestamp_ns = sorted_timestamps.back();
+  // Assign the current timestamp from the sorted timestamps
+  current_timestamp_ns = sorted_timestamps.back();
   return;
 }
 
 void rt_hmp::Predictor::publish_prediction(
-    const std::vector<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>& rots,
-    const std::vector<Eigen::Vector3d>& trans, const rcl_time_point_value_t& timestamp_ns,
-    const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>& last_rot, const Eigen::Vector3d& last_tran)
+    const std::vector<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>& predicted_joints,
+    const std::vector<Eigen::Vector3d>& predicted_trans, const rcl_time_point_value_t& timestamp_ns,
+    const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>& current_rot, const Eigen::Vector3d& current_tran)
 {
-  int add_current_frame_flag = last_rot.isZero() ? 0 : 1;
+  int add_current_frame_flag = current_rot.isZero() ? 0 : 1;
 
   // Get keypoint positions using forward kinematics if needed
   std::vector<Eigen::MatrixX3d> rotations;
   std::vector<Eigen::MatrixX3d> keypoints;
-  rotations.resize(rots.size() + add_current_frame_flag);
-  keypoints.resize(rots.size() + add_current_frame_flag);
-
-  // TODO: fix case of rots not provided -> skip_forward_kinematic_
-  if (add_current_frame_flag == 1)
-  {
-    rotations[0] = last_rot;
-    std::copy(rots.begin(), rots.end(), rotations.begin() + 1);
-  }
-  else
-  {
-    std::copy(rots.begin(), rots.end(), rotations.begin());
-  }
+  rotations.resize(predicted_joints.size() + add_current_frame_flag);
+  keypoints.resize(predicted_joints.size() + add_current_frame_flag);
 
   if (skip_forward_kinematic_)
   {
-    // If last_rot is provided, add it as the first keypoint
+    // If the current rotation and translation are provided, add them to the keypoints
     if (add_current_frame_flag == 1)
     {
-      keypoints[0] = last_rot;
-      keypoints[0].rowwise() += last_tran.transpose();
+      std::vector<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>> empty_rots;
+      std::vector<Eigen::Vector3d> empty_trans;
+      compute_forward_kinematics(empty_rots, empty_trans, current_rot, current_tran, keypoints);
     }
+
     // Fill the keypoints with the rotations and translations
-    for (size_t frame_idx = 0; frame_idx < rots.size(); ++frame_idx)
+    for (size_t frame_idx = 0; frame_idx < predicted_joints.size(); ++frame_idx)
     {
-      keypoints[frame_idx + add_current_frame_flag] = rots[frame_idx];
-      keypoints[frame_idx + add_current_frame_flag].rowwise() += trans[frame_idx].transpose();
+      keypoints[frame_idx + add_current_frame_flag] = predicted_joints[frame_idx];
+      keypoints[frame_idx + add_current_frame_flag].rowwise() += predicted_trans[frame_idx].transpose();
+    }
+
+    // With skip_forward_kinematic_, the rotations are not provided, so we fill them with zeros
+    for (auto& rot : rotations)
+    {
+      rot = Eigen::MatrixX3d::Zero(num_joints_, 3);
     }
   }
   else
   {
-    // Create contiguous buffers for rotations and translations
-    auto buffer_rots = std::make_unique<double[]>((output_frames_ + add_current_frame_flag) * num_joints_ * 3);
-    auto buffer_trans = std::make_unique<double[]>((output_frames_ + add_current_frame_flag) * 3);
+    // If forward kinematics is not skipped, compute the keypoints using the provided rotations and translations
+    compute_forward_kinematics(predicted_joints, predicted_trans, current_rot, current_tran, keypoints);
 
-    // If last_rot is provided, copy it and last_tran to the buffers
     if (add_current_frame_flag == 1)
     {
-      std::memcpy(buffer_rots.get(), last_rot.data(), sizeof(double) * num_joints_ * 3);
-      std::memcpy(buffer_trans.get(), last_tran.data(), sizeof(double) * 3);
+      rotations[0] = current_rot;
     }
-    // Fill the buffers with the rotations and translations
-    for (int frame_idx = 0; frame_idx < output_frames_; frame_idx++)
+    for (size_t i = 0; i < predicted_joints.size(); ++i)
     {
-      std::memcpy(buffer_rots.get() + (frame_idx + add_current_frame_flag) * num_joints_ * 3, rots[frame_idx].data(),
-                  sizeof(double) * num_joints_ * 3);
-      std::memcpy(buffer_trans.get() + (frame_idx + add_current_frame_flag) * 3, trans[frame_idx].data(),
-                  sizeof(double) * 3);
-    }
-
-    // Compute forward kinematics using the Python FK processor
-    auto py_keypoints =
-        fk_.attr("compute_fk")(
-               py::array_t<double>({ output_frames_ + add_current_frame_flag, num_joints_, 3 },  // Shape of the 3D
-                                                                                                 // tensor [frames,
-                                                                                                 // joints, 3]
-                                   { num_joints_ * 3 * sizeof(double),  // Stride for the frame dimension
-                                     3 * sizeof(double),                // Stride for the joint dimension
-                                     sizeof(double) },                  // Stride for the coordinate dimension
-                                   buffer_rots.get()                    // Pointer to rotation data
-                                                                        // Release
-                                                                        // ownership of
-                                                                        // the buffer
-                                   ),
-               apply_root_rotation_,                                                   // true = apply root rotation
-               py::array_t<double>({ output_frames_ + add_current_frame_flag, 1, 3 },  // Shape of the 3D tensor
-                                                                                       // [frames, 1, 3]
-                                   { 3 * sizeof(double),                               // Stride for the frame dimension
-                                     3 * sizeof(double),  // Stride for the dummy dimension (1)
-                                     sizeof(double) },    // Stride for the coordinate dimension
-                                   buffer_trans.get()     // Pointer to translation data
-                                                          // Release
-                                                          // ownership of
-                                                          // the buffer
-                                   ))
-            .cast<py::array_t<double>>();
-
-    // Get the raw data pointers and strides for the keypoints
-    auto keypoints_info = py_keypoints.request();
-    double* keypoints_ptr = static_cast<double*>(keypoints_info.ptr);
-    const size_t keypoints_frame_stride = keypoints_info.strides[0] / sizeof(double);
-    const size_t keypoints_joint_stride = keypoints_info.strides[1] / sizeof(double);
-    const size_t keypoints_coord_stride = keypoints_info.strides[2] / sizeof(double);
-
-    // Fill the keypoints vector with the computed keypoints
-    for (size_t frame_idx = 0; frame_idx < keypoints.size(); ++frame_idx)
-    {
-      keypoints[frame_idx] = Eigen::MatrixX3d(num_joints_, 3);
-      for (int joint_idx = 0; joint_idx < num_joints_; ++joint_idx)
-      {
-        for (int coordinate_idx = 0; coordinate_idx < 3; ++coordinate_idx)
-        {
-          keypoints[frame_idx](joint_idx, coordinate_idx) =
-              keypoints_ptr[frame_idx * keypoints_frame_stride + joint_idx * keypoints_joint_stride +
-                            coordinate_idx * keypoints_coord_stride];
-        }
-      }
+      rotations[i + add_current_frame_flag] = predicted_joints[i];
     }
   }
 
@@ -622,21 +566,85 @@ void rt_hmp::Predictor::publish_prediction(
     // Add HumanPose message to sequence if publisher exists
     if (predicted_human_pose_sequence_publisher_ != nullptr)
     {
-      assign_human_pose(human_pose_seq.poses[idx], rotations[idx], trans[idx], prediction_timestamp);
+      assign_human_pose(human_pose_seq.poses[idx], rotations[idx], predicted_trans[idx], prediction_timestamp);
     }
   }
+}
 
-  // Publish messages
-  predicted_skeletons_publisher_->publish(skeleton_group);
+// Publish messages
+predicted_skeletons_publisher_->publish(skeleton_group);
 
-  if (publish_skeletons_tfs_)
+if (publish_skeletons_tfs_)
+{
+  publish_skeleton_grup_tfs(skeleton_group);
+}
+
+if (predicted_human_pose_sequence_publisher_ != nullptr)
+{
+  predicted_human_pose_sequence_publisher_->publish(human_pose_seq);
+}
+}
+
+void rt_hmp::Predictor::compute_forward_kinematics(
+    const std::vector<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>& rotations,
+    const std::vector<Eigen::Vector3d>& translations,
+    const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>& current_rot, const Eigen::Vector3d& current_trans,
+    std::vector<Eigen::MatrixX3d>& keypoints)
+{
+  int add_current_frame_flag = current_rot.isZero() ? 0 : 1;
+  int total_frames = rotations.size() + add_current_frame_flag;
+
+  // Create contiguous buffers for rotations and translations
+  auto buffer_rots = std::make_unique<double[]>(total_frames * num_joints_ * 3);
+  auto buffer_trans = std::make_unique<double[]>(total_frames * 3);
+
+  // If current frame is included, copy current rotation and translation to buffers
+  if (add_current_frame_flag == 1)
   {
-    publish_skeleton_grup_tfs(skeleton_group);
+    std::memcpy(buffer_rots.get(), current_rot.data(), sizeof(double) * num_joints_ * 3);
+    std::memcpy(buffer_trans.get(), current_trans.data(), sizeof(double) * 3);
   }
 
-  if (predicted_human_pose_sequence_publisher_ != nullptr)
+  // Fill the buffers with the rotations and translations
+  for (size_t frame_idx = 0; frame_idx < rotations.size(); frame_idx++)
   {
-    predicted_human_pose_sequence_publisher_->publish(human_pose_seq);
+    std::memcpy(buffer_rots.get() + (frame_idx + add_current_frame_flag) * num_joints_ * 3, rotations[frame_idx].data(),
+                sizeof(double) * num_joints_ * 3);
+    std::memcpy(buffer_trans.get() + (frame_idx + add_current_frame_flag) * 3, translations[frame_idx].data(),
+                sizeof(double) * 3);
+  }
+
+  // Compute forward kinematics using the Python FK processor
+  auto py_keypoints =
+      fk_.attr("compute_fk")(
+             py::array_t<double>({ total_frames, num_joints_, 3 },
+                                 { num_joints_ * 3 * sizeof(double), 3 * sizeof(double), sizeof(double) },
+                                 buffer_rots.get()),
+             apply_root_rotation_,
+             py::array_t<double>({ total_frames, 1, 3 }, { 3 * sizeof(double), 3 * sizeof(double), sizeof(double) },
+                                 buffer_trans.get()))
+          .cast<py::array_t<double>>();
+
+  // Get the raw data pointers and strides for the keypoints
+  auto keypoints_info = py_keypoints.request();
+  double* keypoints_ptr = static_cast<double*>(keypoints_info.ptr);
+  const size_t keypoints_frame_stride = keypoints_info.strides[0] / sizeof(double);
+  const size_t keypoints_joint_stride = keypoints_info.strides[1] / sizeof(double);
+  const size_t keypoints_coord_stride = keypoints_info.strides[2] / sizeof(double);
+
+  // Fill the keypoints vector with the computed keypoints
+  for (int frame_idx = 0; frame_idx < total_frames; ++frame_idx)
+  {
+    keypoints[frame_idx] = Eigen::MatrixX3d(num_joints_, 3);
+    for (int joint_idx = 0; joint_idx < num_joints_; ++joint_idx)
+    {
+      for (int coordinate_idx = 0; coordinate_idx < 3; ++coordinate_idx)
+      {
+        keypoints[frame_idx](joint_idx, coordinate_idx) =
+            keypoints_ptr[frame_idx * keypoints_frame_stride + joint_idx * keypoints_joint_stride +
+                          coordinate_idx * keypoints_coord_stride];
+      }
+    }
   }
 }
 

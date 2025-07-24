@@ -18,6 +18,11 @@
 #include "hiros_skeleton_msgs/msg/skeleton.hpp"
 #include "tf2_ros/transform_broadcaster.h"
 
+#define BASH_MSG_RESET "\033[0m"
+#define BASH_MSG_GREEN "\033[32m"
+#define BASH_MSG_YELLOW "\033[33m"
+#define BASH_MSG_RED "\033[31m"
+
 namespace rt_hmp
 {
 
@@ -80,15 +85,22 @@ private:
   void hmp_processing_callback();
 
   // Helper functions
+  void
+  compute_forward_kinematics(const std::vector<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>& rotations,
+                             const std::vector<Eigen::Vector3d>& translations,
+                             const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>& current_rot,
+                             const Eigen::Vector3d& current_trans, std::vector<Eigen::MatrixX3d>& keypoints);
+
   void assign_input_rots_trans_from_buffer(
       std::vector<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>& input_rots,
-      std::vector<Eigen::Vector3d>& input_trans, int64_t& last_timestamp_ns);
+      std::vector<Eigen::Vector3d>& input_trans, int64_t& current_timestamp_ns);
 
-  void publish_prediction(const std::vector<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>& rots,
-                          const std::vector<Eigen::Vector3d>& trans, const rcl_time_point_value_t& timestamp,
-                          const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>& last_rot =
-                              Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>(),
-                          const Eigen::Vector3d& last_tran = Eigen::Vector3d());
+  void
+  publish_prediction(const std::vector<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>& predicted_joints,
+                     const std::vector<Eigen::Vector3d>& predicted_trans, const rcl_time_point_value_t& timestamp,
+                     const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>& current_rot =
+                         Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>(),
+                     const Eigen::Vector3d& current_tran = Eigen::Vector3d());
 
   void assign_skeleton(hiros_skeleton_msgs::msg::Skeleton& skeleton, const Eigen::MatrixX3d& keypoints,
                        const Eigen::MatrixX3d& rots, const rclcpp::Time& src_time, const int& skeleton_id);
