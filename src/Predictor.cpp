@@ -569,20 +569,19 @@ void rt_hmp::Predictor::publish_prediction(
       assign_human_pose(human_pose_seq.poses[idx], rotations[idx], predicted_trans[idx], prediction_timestamp);
     }
   }
-}
 
-// Publish messages
-predicted_skeletons_publisher_->publish(skeleton_group);
+  // Publish messages
+  predicted_skeletons_publisher_->publish(skeleton_group);
 
-if (publish_skeletons_tfs_)
-{
-  publish_skeleton_grup_tfs(skeleton_group);
-}
+  if (publish_skeletons_tfs_)
+  {
+    publish_skeleton_grup_tfs(skeleton_group);
+  }
 
-if (predicted_human_pose_sequence_publisher_ != nullptr)
-{
-  predicted_human_pose_sequence_publisher_->publish(human_pose_seq);
-}
+  if (predicted_human_pose_sequence_publisher_ != nullptr)
+  {
+    predicted_human_pose_sequence_publisher_->publish(human_pose_seq);
+  }
 }
 
 void rt_hmp::Predictor::compute_forward_kinematics(
