@@ -8,7 +8,11 @@
 #include <algorithm>
 #include <filesystem>
 
+#include <thread>
+#include <chrono>
+
 #include "rclcpp/rclcpp.hpp"
+#include "std_msgs/msg/float64.hpp"
 #include "rt_hmp_interfaces/msg/human_pose.hpp"
 #include "rt_hmp_interfaces/msg/human_pose_seq.hpp"
 #include "hiros_skeleton_msgs/msg/skeleton_group.hpp"
@@ -25,8 +29,45 @@
 #include <pybind11/eigen.h>
 namespace py = pybind11;
 
-rt_hmp::Predictor::Predictor() : Node("pose_processor")
+rt_hmp::Predictor::Predictor() : Node("pose_processor"), correction_factor_(1.0), correction_factor_received_(false)
 {
+  RCLCPP_INFO(this->get_logger(), "Node pose_processor started - waiting for correction factor");
+
+  // Declare parameter for correction factor topic
+  this->declare_parameter("correction_factor_topic", "");
+
+  // Create subscription to correction factor topic
+  auto correction_factor_topic = this->get_parameter("correction_factor_topic").as_string();
+  if (!correction_factor_topic.empty())
+  {
+    correction_factor_subscriber_ = this->create_subscription<std_msgs::msg::Float64>(
+        correction_factor_topic, rclcpp::QoS(10).transient_local(),
+        std::bind(&rt_hmp::Predictor::correction_factor_callback, this, std::placeholders::_1));
+
+    // Wait for correction factor
+    RCLCPP_INFO(this->get_logger(), "Waiting for correction factor on topic: %s", correction_factor_topic.c_str());
+    while (!correction_factor_received_ && rclcpp::ok())
+    {
+      rclcpp::spin_some(this->get_node_base_interface());
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+
+    if (correction_factor_received_)
+    {
+      RCLCPP_INFO(this->get_logger(), "Correction factor received: %f", correction_factor_);
+    }
+    else
+    {
+      RCLCPP_WARN(this->get_logger(), "Failed to receive correction factor, using default value: %f",
+                  correction_factor_);
+    }
+  }
+  else
+  {
+    RCLCPP_WARN(this->get_logger(), "No correction factor topic specified, using default value: %f",
+                correction_factor_);
+  }
+
   initialize();
 }
 
@@ -138,7 +179,8 @@ void rt_hmp::Predictor::initialize()
 
   // Forward kinematic initialization
   skip_forward_kinematic_ = processor.attr("forward_kinematic_in_process")().cast<bool>();
-  fk_ = hmp_utils_module.attr("ForwardKinematics")(body_constants.attr("OFFSETS"), body_constants.attr("PARENTS"));
+  fk_ = hmp_utils_module.attr("ForwardKinematics")(body_constants.attr("OFFSETS"), body_constants.attr("PARENTS"),
+                                                   py::arg("correction_factor") = correction_factor_);
   fk_.attr("set_body_model_type")(body_constants.attr("BODY_MODEL_TYPE"));
 
   // Set resampling-related parameters
@@ -188,6 +230,13 @@ void rt_hmp::Predictor::initialize()
   new_frames_ = 0;
 
   RCLCPP_INFO(get_logger(), "Initialization complete.");
+}
+
+void rt_hmp::Predictor::correction_factor_callback(const std_msgs::msg::Float64::SharedPtr msg)
+{
+  correction_factor_ = msg->data;
+  correction_factor_received_ = true;
+  RCLCPP_INFO(this->get_logger(), "Correction factor received: %f", correction_factor_);
 }
 
 void rt_hmp::Predictor::human_pose_msg_callback(const rt_hmp_interfaces::msg::HumanPose::SharedPtr msg)
@@ -503,7 +552,7 @@ void rt_hmp::Predictor::publish_prediction(
     // Fill the keypoints with the rotations and translations
     for (size_t frame_idx = 0; frame_idx < predicted_joints.size(); ++frame_idx)
     {
-      keypoints[frame_idx + add_current_frame_flag] = predicted_joints[frame_idx];
+      keypoints[frame_idx + add_current_frame_flag] = predicted_joints[frame_idx] * correction_factor_;
       keypoints[frame_idx + add_current_frame_flag].rowwise() += predicted_trans[frame_idx].transpose();
     }
 

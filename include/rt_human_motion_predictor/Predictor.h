@@ -12,6 +12,7 @@
 #include <pybind11/pybind11.h>
 
 #include "rclcpp/rclcpp.hpp"
+#include <std_msgs/msg/float64.hpp>
 #include "rt_hmp_interfaces/msg/human_pose.hpp"
 #include "rt_hmp_interfaces/msg/human_pose_seq.hpp"
 #include "hiros_skeleton_msgs/msg/skeleton_group.hpp"
@@ -40,6 +41,11 @@ private:
   int num_joints_;
   std::vector<std::string> joint_names_;
   std::vector<int> parents_;
+
+  // Correction factor handling
+  double correction_factor_;
+  bool correction_factor_received_;
+  rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr correction_factor_subscriber_;
 
   int model_framerate_;
   int input_frames_;
@@ -77,6 +83,9 @@ private:
 
   // Initialize parameters
   void initialize();
+
+  // Correction factor callback
+  void correction_factor_callback(const std_msgs::msg::Float64::SharedPtr msg);
 
   // Message callbacks
   void human_pose_msg_callback(const rt_hmp_interfaces::msg::HumanPose::SharedPtr msg);

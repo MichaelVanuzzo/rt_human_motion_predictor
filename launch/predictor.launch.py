@@ -44,6 +44,7 @@ def generate_launch_description():
         parameters=[
             {
                 "human_pose_input_topic": human_pose_input_topic,
+                "correction_factor_topic": "/pose_estimation/correction_factor",  # TODO make this configurable
                 "predicted_skeletons_output_topic": predicted_skeletons_output_topic,
                 "predicted_human_pose_sequence_output_topic": predicted_human_pose_sequence_output_topic,
                 "publish_skeletons_tfs": True,
