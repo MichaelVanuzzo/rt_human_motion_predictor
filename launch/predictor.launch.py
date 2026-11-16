@@ -2,6 +2,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -9,7 +10,7 @@ def generate_launch_description():
 
     declare_model_arg = DeclareLaunchArgument(
         "model",
-        description="Human Motion Predictor model to use. Options: ZERO, PVRED, HRI, DMGNN",
+        description="Human Motion Predictor model to use. Options: ZERO, PVRED, HRI, DMGNN, AUXFORMER",
     )
     ld.add_action(declare_model_arg)
     model = LaunchConfiguration("model")
@@ -36,6 +37,30 @@ def generate_launch_description():
     ld.add_action(declare_predicted_human_pose_sequence_output_topic_arg)
     predicted_human_pose_sequence_output_topic = LaunchConfiguration("predicted_human_pose_sequence_output_topic")
 
+    declare_use_sim_time_arg = DeclareLaunchArgument(
+        "use_sim_time",
+        default_value="false",
+        description="Use simulation (bag) clock if true",
+    )
+    ld.add_action(declare_use_sim_time_arg)
+    use_sim_time = LaunchConfiguration("use_sim_time")
+
+    declare_correction_factor_topic_arg = DeclareLaunchArgument(
+        "correction_factor_topic",
+        default_value="/pose_estimation/correction_factor",
+        description="Float64 topic for anthropometric scale correction factor (empty to use 1.0)",
+    )
+    ld.add_action(declare_correction_factor_topic_arg)
+    correction_factor_topic = LaunchConfiguration("correction_factor_topic")
+
+    declare_timing_log_dir_arg = DeclareLaunchArgument(
+        "timing_log_dir",
+        default_value="",
+        description="Optional directory for timing CSV/NPZ logs (disabled if empty)",
+    )
+    ld.add_action(declare_timing_log_dir_arg)
+    timing_log_dir = LaunchConfiguration("timing_log_dir")
+
     predictor_node = Node(
         package="rt_human_motion_predictor",
         executable="rt_human_motion_predictor",
@@ -44,7 +69,7 @@ def generate_launch_description():
         parameters=[
             {
                 "human_pose_input_topic": human_pose_input_topic,
-                "correction_factor_topic": "/pose_estimation/correction_factor",  # TODO make this configurable
+                "correction_factor_topic": correction_factor_topic,
                 "predicted_skeletons_output_topic": predicted_skeletons_output_topic,
                 "predicted_human_pose_sequence_output_topic": predicted_human_pose_sequence_output_topic,
                 "publish_skeletons_tfs": True,
@@ -57,6 +82,8 @@ def generate_launch_description():
                 "hmp_model_config_file_path": config_file_path,
                 "apply_root_trans": True,
                 "apply_root_rotation": True,
+                "timing_log_dir": timing_log_dir,
+                "use_sim_time": ParameterValue(use_sim_time, value_type=bool),
                 # "indices_to_publish": [], # Uncomment if you want to specify indices to publish (0 is the first preredicted frame)
             }
         ],

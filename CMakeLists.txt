@@ -13,12 +13,10 @@ endif()
 # ROS2 core dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
-find_package(rosidl_default_generators REQUIRED)
 
 # Message type dependencies
 find_package(builtin_interfaces REQUIRED)
 find_package(std_msgs REQUIRED)
-find_package(std_srvs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(hiros_skeleton_msgs REQUIRED)
 find_package(rt_hmp_interfaces REQUIRED)
@@ -47,7 +45,7 @@ if(BUILD_TESTING)
 endif()
 
 add_executable(${PROJECT_NAME}_node src/main.cpp src/Predictor.cpp)
-ament_target_dependencies(${PROJECT_NAME}_node rclcpp std_msgs std_srvs geometry_msgs tf2 tf2_ros tf2_geometry_msgs hiros_skeleton_msgs rt_hmp_interfaces Python3 yaml-cpp Eigen3 Boost)
+ament_target_dependencies(${PROJECT_NAME}_node rclcpp std_msgs geometry_msgs tf2 tf2_ros tf2_geometry_msgs hiros_skeleton_msgs rt_hmp_interfaces Python3 yaml-cpp Eigen3 Boost)
 
 set_target_properties(${PROJECT_NAME}_node
   PROPERTIES OUTPUT_NAME

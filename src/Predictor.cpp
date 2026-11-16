@@ -4,12 +4,12 @@
 #include <vector>
 #include <iostream>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <algorithm>
 #include <filesystem>
-
+#include <fstream>
 #include <thread>
-#include <chrono>
 
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/float64.hpp"
@@ -73,8 +73,55 @@ rt_hmp::Predictor::Predictor() : Node("pose_processor"), correction_factor_(1.0)
 
 rt_hmp::Predictor::~Predictor()
 {
-  // Shutdown the Python interpreter
-  py::finalize_interpreter();
+  if (callback_times_csv_.is_open())
+  {
+    callback_times_csv_.close();
+  }
+  if (publish_times_csv_.is_open())
+  {
+    publish_times_csv_.close();
+  }
+
+  // Save processing times to NPZ file before shutdown
+  if (!timing_log_dir_.empty() && !processing_times_ms_.empty())
+  {
+    try
+    {
+      py::gil_scoped_acquire acquire;
+
+      // Import numpy
+      py::module_ np = py::module_::import("numpy");
+
+      // Convert vector to numpy array
+      py::array_t<double> times_array(processing_times_ms_.size());
+      auto buf = times_array.request();
+      double* ptr = static_cast<double*>(buf.ptr);
+      std::copy(processing_times_ms_.begin(), processing_times_ms_.end(), ptr);
+
+      // Save as NPZ file
+      auto filename = (std::filesystem::path(timing_log_dir_) / "hmp_processing_times.npz").string();
+      py::dict data;
+      data["processing_times_ms"] = times_array;
+      data["count"] = py::cast(processing_times_index_);
+
+      np.attr("savez")(filename, **data);
+
+      RCLCPP_INFO(get_logger(), "Saved %zu processing times to %s", processing_times_index_, filename.c_str());
+    }
+    catch (const std::exception& e)
+    {
+      RCLCPP_ERROR(get_logger(), "Failed to save processing times: %s", e.what());
+    }
+  }
+
+  // Shutdown the Python interpreter safely
+  // Only finalize if the interpreter is still initialized
+  if (Py_IsInitialized())
+  {
+    // Acquire the GIL before finalizing
+    py::gil_scoped_acquire acquire;
+    py::finalize_interpreter();
+  }
 }
 
 void rt_hmp::Predictor::initialize()
@@ -96,6 +143,7 @@ void rt_hmp::Predictor::initialize()
   this->declare_parameter("apply_root_trans", true);
   this->declare_parameter("apply_root_rotation", true);
   this->declare_parameter("indices_to_publish", std::vector<int>{});
+  this->declare_parameter("timing_log_dir", "");
 
   // Create subscription
   std::string human_pose_input_topic = get_parameter("human_pose_input_topic").as_string();
@@ -229,6 +277,31 @@ void rt_hmp::Predictor::initialize()
 
   new_frames_ = 0;
 
+  // Optional timing logging
+  timing_log_dir_ = rt_hmp::expand_user(get_parameter("timing_log_dir").as_string());
+  processing_times_index_ = 0;
+  if (!timing_log_dir_.empty())
+  {
+    std::filesystem::create_directories(timing_log_dir_);
+    auto cb_path = std::filesystem::path(timing_log_dir_) / "predictor_callback_times.csv";
+    auto pub_path = std::filesystem::path(timing_log_dir_) / "predictor_publish_times.csv";
+
+    callback_times_csv_.open(cb_path, std::ios::app);
+    if (!callback_times_csv_.is_open())
+    {
+      RCLCPP_WARN(get_logger(), "Unable to open %s for writing", cb_path.c_str());
+    }
+
+    publish_times_csv_.open(pub_path, std::ios::app);
+    if (!publish_times_csv_.is_open())
+    {
+      RCLCPP_WARN(get_logger(), "Unable to open %s for writing", pub_path.c_str());
+    }
+
+    processing_times_ms_.reserve(100000);
+    RCLCPP_INFO(get_logger(), "Logging timing data to: %s", timing_log_dir_.c_str());
+  }
+
   RCLCPP_INFO(get_logger(), "Initialization complete.");
 }
 
@@ -241,6 +314,8 @@ void rt_hmp::Predictor::correction_factor_callback(const std_msgs::msg::Float64:
 
 void rt_hmp::Predictor::human_pose_msg_callback(const rt_hmp_interfaces::msg::HumanPose::SharedPtr msg)
 {
+  int64_t starting_time = callback_times_csv_.is_open() ? this->now().nanoseconds() : 0;
+
   // Check if the received msg is of the correct body model type
   if (msg->body_model_type != body_model_type_str_)
   {
@@ -268,18 +343,20 @@ void rt_hmp::Predictor::human_pose_msg_callback(const rt_hmp_interfaces::msg::Hu
   rots_.push_back(
       Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>(msg->rots.data(), num_joints_, 3));
   trans_.push_back(Eigen::Vector3d(msg->trans.x, msg->trans.y, msg->trans.z));
-  auto current_timestamp_ns = msg_times_ns_.back();
-  msg_times_ns_.push_back(rclcpp::Time(msg->header.stamp).nanoseconds());
-
-  if (abs(msg_times_ns_.back() - current_timestamp_ns) < min_frame_period_ns_)
+  const auto new_timestamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
+  if (!msg_times_ns_.empty())
   {
-    RCLCPP_WARN(get_logger(),
-                BASH_MSG_YELLOW
-                "Received 2 messages with a time difference that is too small: %.1f ns <%.1f ns. The input frame "
-                "rate "
-                "may be higher than the one indicated in the node configuration." BASH_MSG_RESET,
-                static_cast<double>(msg_times_ns_.back() - current_timestamp_ns), min_frame_period_ns_);
+    const auto prev_timestamp_ns = msg_times_ns_.back();
+    if (std::abs(new_timestamp_ns - prev_timestamp_ns) < min_frame_period_ns_)
+    {
+      RCLCPP_WARN(get_logger(),
+                  BASH_MSG_YELLOW
+                  "Received 2 messages with a time difference that is too small: %.1f ns < %.1f ns. The input frame "
+                  "rate may be higher than the one indicated in the node configuration." BASH_MSG_RESET,
+                  static_cast<double>(new_timestamp_ns - prev_timestamp_ns), min_frame_period_ns_);
+    }
   }
+  msg_times_ns_.push_back(new_timestamp_ns);
 
   if (msg->header.frame_id != msg_frame_)
   {
@@ -287,6 +364,12 @@ void rt_hmp::Predictor::human_pose_msg_callback(const rt_hmp_interfaces::msg::Hu
   }
 
   new_frames_++;
+
+  if (callback_times_csv_.is_open())
+  {
+    int64_t timestamp = rclcpp::Time(msg->header.stamp).nanoseconds();
+    callback_times_csv_ << timestamp << "," << starting_time << "\n";
+  }
 }
 
 void rt_hmp::Predictor::hmp_processing_callback()
@@ -398,8 +481,15 @@ void rt_hmp::Predictor::hmp_processing_callback()
   double hmp_processing_time_ms = std::chrono::duration<double, std::milli>(end_time - start_time).count();
   double hmp_processing_framerate = 1000.0 / hmp_processing_time_ms;
 
-  RCLCPP_INFO(get_logger(), "HMP Processing time: %.3f ms, HMP Processing FPS: %.1f fps", hmp_processing_time_ms,
-              hmp_processing_framerate);
+  // Store processing time for later analysis when timing logging is enabled
+  if (!timing_log_dir_.empty() && processing_times_index_ < processing_times_ms_.capacity())
+  {
+    processing_times_ms_.push_back(hmp_processing_time_ms);
+    processing_times_index_++;
+  }
+
+  RCLCPP_DEBUG(get_logger(), "HMP Processing time: %.3f ms, HMP Processing FPS: %.1f fps", hmp_processing_time_ms,
+               hmp_processing_framerate);
 
   if (hmp_processing_framerate < hmp_processing_framerate_)
   {
@@ -472,43 +562,57 @@ void rt_hmp::Predictor::assign_input_rots_trans_from_buffer(
   }
 
   // Resample the data if necessary
+  bool need_resample = false;
   if (resample_tolerance_ > 0)
   {
-    bool need_resample = false;
-    // Check if the timestamps are within the expected frame period
-    for (size_t i = 1; i < sorted_timestamps.size(); ++i)
+    if (sorted_timestamps.size() < static_cast<std::size_t>(input_frames_))
     {
-      int64_t delta = sorted_timestamps[i] - sorted_timestamps[i - 1];
-      int64_t upper_limit = input_frame_period_ns_ * (1.0 + resample_tolerance_);
-      int64_t lower_limit = input_frame_period_ns_ * (1.0 - resample_tolerance_);
-
-      if (delta > upper_limit || delta < lower_limit)
-      {
-        need_resample = true;
-        break;
-      }
-    }
-
-    if (need_resample)
-    {
-      // Create resampling timestamps
-      std::vector<int64_t> resampling_timestamps(input_frames_);
-      int64_t start_time = sorted_timestamps.back() - input_frame_period_ns_ * (input_frames_ - 1);
-      for (int i = 0; i < input_frames_; ++i)
-      {
-        resampling_timestamps[i] = start_time + i * input_frame_period_ns_;
-      }
-
-      // Resample rots and trans
-      resampleArray(sorted_rots, sorted_timestamps, resampling_timestamps, input_rots);
-      resampleArray(sorted_trans, sorted_timestamps, resampling_timestamps, input_trans);
+      need_resample = true;
     }
     else
     {
-      // If no resampling is needed, just copy the data
-      input_rots = std::move(sorted_rots);
-      input_trans = std::move(sorted_trans);
+      // Check if the timestamps are within the expected frame period
+      for (size_t i = 1; i < sorted_timestamps.size(); ++i)
+      {
+        int64_t delta = sorted_timestamps[i] - sorted_timestamps[i - 1];
+        int64_t upper_limit = input_frame_period_ns_ * (1.0 + resample_tolerance_);
+        int64_t lower_limit = input_frame_period_ns_ * (1.0 - resample_tolerance_);
+
+        if (delta > upper_limit || delta < lower_limit)
+        {
+          need_resample = true;
+          break;
+        }
+      }
     }
+  }
+
+  if (need_resample)
+  {
+    if (sorted_timestamps.size() < 2)
+    {
+      input_rots.clear();
+      input_trans.clear();
+      return;
+    }
+
+    // Create resampling timestamps
+    std::vector<int64_t> resampling_timestamps(input_frames_);
+    int64_t start_time = sorted_timestamps.back() - input_frame_period_ns_ * (input_frames_ - 1);
+    for (int i = 0; i < input_frames_; ++i)
+    {
+      resampling_timestamps[i] = start_time + i * input_frame_period_ns_;
+    }
+
+    // Resample rots and trans
+    resampleArray(sorted_rots, sorted_timestamps, resampling_timestamps, input_rots);
+    resampleArray(sorted_trans, sorted_timestamps, resampling_timestamps, input_trans);
+  }
+  else
+  {
+    // If no resampling is needed, just copy the data
+    input_rots = std::move(sorted_rots);
+    input_trans = std::move(sorted_trans);
   }
 
   // Ensure input_rots and input_trans does not exceed input_frames_ size
@@ -519,6 +623,14 @@ void rt_hmp::Predictor::assign_input_rots_trans_from_buffer(
   if (input_trans.size() > static_cast<std::size_t>(input_frames_))
   {
     input_trans.erase(input_trans.begin(), input_trans.begin() + (input_trans.size() - input_frames_));
+  }
+
+  if (input_rots.size() < static_cast<std::size_t>(input_frames_) ||
+      input_trans.size() < static_cast<std::size_t>(input_frames_))
+  {
+    input_rots.clear();
+    input_trans.clear();
+    return;
   }
 
   // Assign the current timestamp from the sorted timestamps
@@ -581,7 +693,7 @@ void rt_hmp::Predictor::publish_prediction(
   hiros_skeleton_msgs::msg::SkeletonGroup skeleton_group = hiros_skeleton_msgs::msg::SkeletonGroup();
   skeleton_group.header.stamp = rclcpp::Time(timestamp_ns);
   skeleton_group.header.frame_id = msg_frame_;
-  skeleton_group.skeletons.resize(keypoints.size());
+  skeleton_group.skeletons.reserve(keypoints.size());
 
   // Create HumanPoseSeq message if needed
   rt_hmp_interfaces::msg::HumanPoseSeq human_pose_seq;
@@ -591,7 +703,7 @@ void rt_hmp::Predictor::publish_prediction(
     human_pose_seq.header.stamp = rclcpp::Time(timestamp_ns);
     human_pose_seq.header.frame_id = msg_frame_;
     human_pose_seq.framerate = model_framerate_;
-    human_pose_seq.poses.resize(keypoints.size());
+    human_pose_seq.poses.reserve(keypoints.size());
   }
 
   for (size_t idx = 0; idx < keypoints.size(); ++idx)
@@ -609,22 +721,33 @@ void rt_hmp::Predictor::publish_prediction(
         rclcpp::Time(timestamp_ns + (idx + 1 - add_current_frame_flag) * input_frame_period_ns_);
 
     // Create and add Skeleton message
-    assign_skeleton(skeleton_group.skeletons[idx], keypoints[idx], rotations[idx], prediction_timestamp,
+    skeleton_group.skeletons.emplace_back();
+    assign_skeleton(skeleton_group.skeletons.back(), keypoints[idx], rotations[idx], prediction_timestamp,
                     starting_predicted_skeletons_id_ + idx + 1 - add_current_frame_flag);
 
     // Add HumanPose message to sequence if publisher exists
     if (predicted_human_pose_sequence_publisher_ != nullptr)
     {
-      assign_human_pose(human_pose_seq.poses[idx], rotations[idx], predicted_trans[idx], prediction_timestamp);
+      const Eigen::Vector3d& pose_trans =
+          (add_current_frame_flag == 1 && idx == 0) ? current_tran : predicted_trans[idx - add_current_frame_flag];
+      human_pose_seq.poses.emplace_back();
+      assign_human_pose(human_pose_seq.poses.back(), rotations[idx], pose_trans, prediction_timestamp);
     }
   }
 
   // Publish messages
   predicted_skeletons_publisher_->publish(skeleton_group);
 
+  if (publish_times_csv_.is_open())
+  {
+    int64_t ending_time = this->now().nanoseconds();
+    int64_t timestamp = rclcpp::Time(skeleton_group.header.stamp).nanoseconds();
+    publish_times_csv_ << timestamp << "," << ending_time << "\n";
+  }
+
   if (publish_skeletons_tfs_)
   {
-    publish_skeleton_grup_tfs(skeleton_group);
+    publish_skeleton_group_tfs(skeleton_group);
   }
 
   if (predicted_human_pose_sequence_publisher_ != nullptr)
@@ -735,7 +858,7 @@ void rt_hmp::Predictor::assign_human_pose(rt_hmp_interfaces::msg::HumanPose& hum
   human_pose.trans.z = tran.z();
 }
 
-void rt_hmp::Predictor::publish_skeleton_grup_tfs(const hiros_skeleton_msgs::msg::SkeletonGroup& skeleton_group)
+void rt_hmp::Predictor::publish_skeleton_group_tfs(const hiros_skeleton_msgs::msg::SkeletonGroup& skeleton_group)
 {
   geometry_msgs::msg::TransformStamped tf;
   std::string tf_name;

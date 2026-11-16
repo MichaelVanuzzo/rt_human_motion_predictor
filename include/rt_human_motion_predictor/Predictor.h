@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include <filesystem>
+#include <fstream>
 #include <Eigen/Dense>
 #include <boost/circular_buffer.hpp>
 
@@ -81,6 +82,13 @@ private:
   boost::circular_buffer<Eigen::Vector3d> trans_;                                           // [frames, 1, features]
   boost::circular_buffer<rcl_time_point_value_t> msg_times_ns_;                             // [frames]
 
+  // Performance monitoring (enabled when timing_log_dir is non-empty)
+  std::string timing_log_dir_;
+  std::ofstream callback_times_csv_;
+  std::ofstream publish_times_csv_;
+  std::vector<double> processing_times_ms_;
+  size_t processing_times_index_;
+
   // Initialize parameters
   void initialize();
 
@@ -117,7 +125,7 @@ private:
   void assign_human_pose(rt_hmp_interfaces::msg::HumanPose& human_pose, const Eigen::MatrixX3d& rot,
                          const Eigen::Vector3d& tran, const rclcpp::Time& msg_time);
 
-  void publish_skeleton_grup_tfs(const hiros_skeleton_msgs::msg::SkeletonGroup& skeleton_group);
+  void publish_skeleton_group_tfs(const hiros_skeleton_msgs::msg::SkeletonGroup& skeleton_group);
 };
 
 }  // namespace rt_hmp
