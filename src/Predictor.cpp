@@ -194,10 +194,16 @@ void rt_hmp::Predictor::initialize()
   // Import the rt_hmp_utils module
   auto rt_hmp_utils_module = pybind11::module_::import("rt_hmp_utils");
 
+  // Output skeleton parameters
+  apply_root_trans_ = get_parameter("apply_root_trans").as_bool();
+  apply_root_rotation_ = get_parameter("apply_root_rotation").as_bool();
+  indices_to_publish_ = get_parameter("indices_to_publish").as_integer_array();
+
   // Processor initialization
   std::string hmp_model_name = get_parameter("hmp_model").as_string();
   auto hmp_model = rt_hmp_utils_module.attr("HmpModels").attr(hmp_model_name.c_str());
-  predictor_ = rt_hmp_utils_module.attr("HumanMotionPredictor")(hmp_model, config_file_path);
+  predictor_ = rt_hmp_utils_module.attr("HumanMotionPredictor")(
+      hmp_model, config_file_path, py::arg("apply_root_rotation") = apply_root_rotation_);
   auto processor = predictor_.attr("get_processor")();
   model_framerate_ = processor.attr("get_framerate")().cast<int>();
   auto model_frames = processor.attr("get_model_frames")().cast<std::tuple<int, int>>();
@@ -241,11 +247,6 @@ void rt_hmp::Predictor::initialize()
   int buffer_size = input_frames_ * max_frame_rate_factor;
   double resample_tolerance_percentage_ = get_parameter("resample_tolerance_percentage").as_double();
   resample_tolerance_ = resample_tolerance_percentage_ / 100.0;
-
-  // Output skeleton parameters
-  apply_root_trans_ = get_parameter("apply_root_trans").as_bool();
-  apply_root_rotation_ = get_parameter("apply_root_rotation").as_bool();
-  indices_to_publish_ = get_parameter("indices_to_publish").as_integer_array();
 
   // If indices_to_publish_ is empty, publish all frames (including the current pose if enabled).
   // If indices_to_publish_ is provided and publish_current_pose_ is true, shift all indices by 1
@@ -610,7 +611,7 @@ void rt_hmp::Predictor::assign_input_rots_trans_from_buffer(
   }
   else
   {
-    // If no resampling is needed, just copy the data
+    // If no resampling is needed, move the sorted data
     input_rots = std::move(sorted_rots);
     input_trans = std::move(sorted_trans);
   }
@@ -661,7 +662,7 @@ void rt_hmp::Predictor::publish_prediction(
       compute_forward_kinematics(empty_rots, empty_trans, current_rot, current_tran, keypoints);
     }
 
-    // Fill the keypoints with the rotations and translations
+    // Scale predicted 3D joint positions and apply root translations
     for (size_t frame_idx = 0; frame_idx < predicted_joints.size(); ++frame_idx)
     {
       keypoints[frame_idx + add_current_frame_flag] = predicted_joints[frame_idx] * correction_factor_;
@@ -843,7 +844,7 @@ void rt_hmp::Predictor::assign_human_pose(rt_hmp_interfaces::msg::HumanPose& hum
   human_pose.body_model_type = body_model_type_str_;
   human_pose.num_joints = num_joints_;
 
-  // Convert the smpl_joints matrix into a flattened vector
+  // Convert the joint rotations matrix into a flattened vector
   human_pose.rots.resize(rot.size());
   for (int i = 0; i < rot.rows(); ++i)
   {

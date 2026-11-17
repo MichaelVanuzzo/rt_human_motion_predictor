@@ -1,6 +1,6 @@
 # rt_human_motion_predictor
 
-Model-agnostic ROS 2 C++ node for real-time human motion prediction in the **RT-HMP** framework.
+Model-agnostic ROS 2 C++ node for real-time human motion prediction in the [**RT-HMP**](https://github.com/MichaelVanuzzo/rt-hmp) framework.
 
 It buffers incoming `rt_hmp_interfaces/HumanPose` messages, resamples the observation window to match the model's training framerate, invokes the selected Python predictor (`ZERO`, `PVRED`, `HRI`, `DMGNN`, or `AUXFORMER`) via `pybind11` (`rt_hmp_utils`), applies forward kinematics when needed (`hmp_utils`), and publishes the predicted poses as `hiros_skeleton_msgs/SkeletonGroup` (and optionally `rt_hmp_interfaces/HumanPoseSeq` and TF transforms).
 
@@ -41,7 +41,7 @@ Key parameters:
 - `hmp_model` (`string`, default `"ZERO"`): model backend (`ZERO`, `PVRED`, `HRI`, `DMGNN`, `AUXFORMER`)
 - `hmp_model_config_file_path` (`string`): path to the model YAML configuration file
 - `apply_root_trans` (`bool`, default `true`): apply predicted root translation
-- `apply_root_rotation` (`bool`, default `true`): apply root rotation during FK
+- `apply_root_rotation` (`bool`, default `true`): apply root rotation to current and predicted poses
 - `indices_to_publish` (`int[]`, default `[]`): subset of frame indices to populate (empty publishes all frames)
 - `timing_log_dir` (`string`, default `""`): if non-empty, logs callback/publish timestamps to `predictor_callback_times.csv`, `predictor_publish_times.csv`, and processing durations to `hmp_processing_times.npz` inside `<timing_log_dir>`
 - `use_sim_time` (`bool`, default `false` in `predictor.launch.py`): use `/clock` simulation time (e.g., during `ros2 bag play --clock`)
@@ -77,6 +77,24 @@ ros2 launch rt_human_motion_predictor predictor.launch.py \
   predicted_human_pose_sequence_output_topic:="" \
   correction_factor_topic:="" \
   use_sim_time:=true
+```
+
+## Citation
+
+If you use this package or the RT-HMP framework, please cite:
+
+```bibtex
+@article{vanuzzo2026rthmp,
+  title   = {RT-HMP: A Modular and Extensible Framework for Real-Time Human Motion Prediction},
+  author  = {Vanuzzo, Michael and Amadio, Fabio and Guidolin, Mattia and Ivaldi, Serena and Reggiani, Monica},
+  journal = {IEEE Robotics and Automation Letters},
+  volume  = {11},
+  number  = {11},
+  pages   = {13207--13214},
+  month   = {nov},
+  year    = {2026},
+  doi     = {10.1109/LRA.2026.3737043}
+}
 ```
 
 ## License

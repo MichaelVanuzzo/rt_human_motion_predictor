@@ -84,7 +84,7 @@ def generate_launch_description():
                 "apply_root_rotation": True,
                 "timing_log_dir": timing_log_dir,
                 "use_sim_time": ParameterValue(use_sim_time, value_type=bool),
-                # "indices_to_publish": [], # Uncomment if you want to specify indices to publish (0 is the first preredicted frame)
+                # "indices_to_publish": [], # Uncomment if you want to specify indices to publish (0 is the first predicted frame)
             }
         ],
     )
