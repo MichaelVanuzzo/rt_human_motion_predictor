@@ -20,11 +20,11 @@ Executable: `rt_human_motion_predictor` (default node name: `pose_processor`, re
 
 Supported models:
 
-- `ZERO` — zero-velocity baseline
-- `PVRED` — RNN-based encoder-decoder (joint rotations)
-- `HRI` — attention-driven DCT + GCNN network (3D joint positions)
-- `DMGNN` — dynamic multiscale graph neural network (joint rotations)
-- `AUXFORMER` — spatio-temporal transformer with auxiliary tasks (3D joint positions)
+- `ZERO`: zero-velocity baseline
+- `PVRED`: RNN-based encoder-decoder (joint rotations)
+- `HRI`: attention-driven DCT + GCNN network (3D joint positions)
+- `DMGNN`: dynamic multiscale graph neural network (joint rotations)
+- `AUXFORMER`: spatio-temporal transformer with auxiliary tasks (3D joint positions)
 
 Key parameters:
 
@@ -60,7 +60,7 @@ Launch directly (or via `pose_prediction_launch`):
 ```bash
 ros2 launch rt_human_motion_predictor predictor.launch.py \
   model:=HRI \
-  config_file_path:=/path/to/hri-amass-25_fps.yaml \
+  config_file_path:=/path/to/config_amass_25.yaml \
   human_pose_input_topic:=/pose_estimation/xsens2smpl/human_pose \
   predicted_skeletons_output_topic:=/pose_prediction/skeleton_group \
   predicted_human_pose_sequence_output_topic:=""
@@ -71,13 +71,19 @@ To run standalone without waiting for `correction_factor` (e.g., for testing wit
 ```bash
 ros2 launch rt_human_motion_predictor predictor.launch.py \
   model:=HRI \
-  config_file_path:=/path/to/hri-amass-25_fps.yaml \
+  config_file_path:=/path/to/config_amass_25.yaml \
   human_pose_input_topic:=/pose_estimation/xsens2smpl/human_pose \
   predicted_skeletons_output_topic:=/pose_prediction/skeleton_group \
   predicted_human_pose_sequence_output_topic:="" \
   correction_factor_topic:="" \
   use_sim_time:=true
 ```
+
+## Configuration & Pre-trained Weights
+
+YAML configuration templates for each supported model are provided in [`rt_hmp_utils`](https://github.com/MichaelVanuzzo/rt_hmp_utils). Update the checkpoint path inside the YAML file before running learned models (`HRI`, `AUXFORMER`, `DMGNN`, `PVRED`); the `ZERO` baseline requires no checkpoint.
+
+Pre-trained model weights are **not** included in this repository. See the main [**RT-HMP repository**](https://github.com/MichaelVanuzzo/rt-hmp) for instructions on how to request access to the checkpoints used in the paper.
 
 ## Citation
 
@@ -99,4 +105,4 @@ If you use this package or the RT-HMP framework, please cite:
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+Apache License 2.0; see [LICENSE](LICENSE).
